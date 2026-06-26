@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:health/health.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/constants/app_constants.dart';
+import '../data/datasources/health_datasource.dart';
 import '../data/repositories/chunk_repository.dart';
 import 'hmac_service.dart';
 
@@ -203,5 +206,166 @@ class ChunkBuilderService {
   /// Format date as YYYY-MM-DD.
   String _formatDate(DateTime date) {
     return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  }
+
+  /// Fetch today's health data from Health Connect and save to local DB.
+  ///
+  /// Uses Health Connect's aggregation API for step counts (accurate,
+  /// deduplicated) and raw data for other metrics.
+  Future<void> fillHistoricalChunks({
+    required String date,
+    required HealthDatasource healthDatasource,
+  }) async {
+    if (_chunkRepository == null) return;
+
+    final parsedDate = DateTime.parse(date);
+    final dayStart = DateTime(parsedDate.year, parsedDate.month, parsedDate.day);
+    final now = DateTime.now();
+    final dayEnd = now.isBefore(dayStart.add(const Duration(days: 1)))
+        ? now
+        : dayStart.add(const Duration(days: 1));
+
+    // Read all raw health data for the day in ONE batch call (for non-step metrics)
+    final allHealthData = await healthDatasource.readHealthData(
+      start: dayStart,
+      end: dayEnd,
+    );
+
+    debugPrint('[ChunkBuilder] Read ${allHealthData.length} raw health data points for $date');
+
+    // Get existing chunk indices so we don't overwrite
+    final existing = await _chunkRepository!.getRawChunksByDate(date);
+    final existingIndices = existing.map((c) => c['chunk_index'] as int).toSet();
+
+    // Compute how many chunks have elapsed so far today
+    final maxChunkIndex = now.isBefore(dayStart.add(const Duration(days: 1)))
+        ? _computeChunkIndex(now)
+        : AppConstants.chunksPerDay - 1;
+
+    int savedCount = 0;
+
+    for (int i = 0; i <= maxChunkIndex && i < AppConstants.chunksPerDay; i++) {
+      if (existingIndices.contains(i)) continue;
+
+      final chunkStart = dayStart.add(
+        Duration(minutes: i * AppConstants.chunkDurationMinutes),
+      );
+      final chunkEnd = chunkStart.add(
+        const Duration(minutes: AppConstants.chunkDurationMinutes),
+      );
+
+      // Use aggregation API for accurate step count per chunk
+      final totalSteps = await healthDatasource.getTotalSteps(
+        start: chunkStart,
+        end: chunkEnd,
+      );
+
+      // Filter raw data for non-step metrics in this chunk window
+      double totalDistance = 0;
+      double activeCalories = 0;
+      double? floorsClimbed;
+      final heartRates = <double>[];
+      final rawRecords = <Map<String, dynamic>>[];
+
+      for (final point in allHealthData) {
+        if (point.dateFrom.isBefore(chunkEnd) && point.dateTo.isAfter(chunkStart)) {
+          double numericValue = 0;
+          final value = point.value;
+          if (value is NumericHealthValue) {
+            numericValue = value.numericValue.toDouble();
+          }
+
+          rawRecords.add({
+            'type': point.type.name,
+            'value': numericValue,
+            'unit': point.unit.name,
+            'startTime': point.dateFrom.toIso8601String(),
+            'endTime': point.dateTo.toIso8601String(),
+            'sourceApp': point.sourceName,
+            'sourceDevice': point.sourceDeviceId,
+          });
+
+          // Only aggregate non-step types
+          switch (point.type) {
+            case HealthDataType.DISTANCE_DELTA:
+              totalDistance += numericValue;
+              break;
+            case HealthDataType.HEART_RATE:
+              heartRates.add(numericValue);
+              break;
+            case HealthDataType.ACTIVE_ENERGY_BURNED:
+              activeCalories += numericValue;
+              break;
+            case HealthDataType.FLIGHTS_CLIMBED:
+              floorsClimbed = (floorsClimbed ?? 0) + numericValue;
+              break;
+            default:
+              break;
+          }
+        }
+      }
+
+      final healthData = {
+        'totalSteps': totalSteps,
+        'totalDistanceMeters': totalDistance,
+        'avgHeartRate': heartRates.isNotEmpty
+            ? heartRates.reduce((a, b) => a + b) / heartRates.length
+            : null,
+        'maxHeartRate': heartRates.isNotEmpty
+            ? heartRates.reduce((a, b) => a > b ? a : b)
+            : null,
+        'minHeartRate': heartRates.isNotEmpty
+            ? heartRates.reduce((a, b) => a < b ? a : b)
+            : null,
+        'activeCalories': activeCalories,
+        'floorsClimbed': floorsClimbed,
+        'sleepDetected': false,
+        'rawRecords': rawRecords,
+      };
+
+      final dataSources = <String>[];
+      if (totalSteps > 0) dataSources.add('health_connect');
+
+      final chunkId = _uuid.v4();
+      final payload = jsonEncode({
+        'chunkId': chunkId,
+        'userId': _userId,
+        'date': date,
+        'chunkIndex': i,
+        'healthData': healthData,
+      });
+      final hmac = HmacService.sign(payload);
+
+      await _chunkRepository!.saveRawChunk(
+        chunkId: chunkId,
+        userId: _userId,
+        date: date,
+        chunkIndex: i,
+        chunkStartTime: chunkStart,
+        chunkEndTime: chunkEnd,
+        timezone: _timezone,
+        healthData: healthData,
+        dataSources: dataSources,
+        hmacSignature: hmac,
+      );
+      savedCount++;
+    }
+
+    debugPrint('[ChunkBuilder] Saved $savedCount new chunks for $date');
+  }
+
+  /// Get total steps for a date using Health Connect's aggregation API.
+  /// This is the accurate, deduplicated count that matches what HC shows.
+  Future<int> getTotalStepsFromHealthConnect({
+    required DateTime date,
+    required HealthDatasource healthDatasource,
+  }) async {
+    final dayStart = DateTime(date.year, date.month, date.day);
+    final now = DateTime.now();
+    final end = now.isBefore(dayStart.add(const Duration(days: 1)))
+        ? now
+        : dayStart.add(const Duration(days: 1));
+
+    return healthDatasource.getTotalSteps(start: dayStart, end: end);
   }
 }

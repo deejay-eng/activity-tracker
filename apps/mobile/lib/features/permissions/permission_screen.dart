@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../../core/providers/providers.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/datasources/health_datasource.dart';
@@ -130,6 +131,57 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
 
   bool get _allRequiredGranted => _healthGranted && _motionGranted && _locationGranted;
 
+  Future<void> _syncAndNavigate(BuildContext context, WidgetRef ref) async {
+    // Show loading overlay
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(
+        child: Card(
+          color: AppColors.surface,
+          child: Padding(
+            padding: EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(color: AppColors.primaryBlue),
+                SizedBox(height: 20),
+                Text(
+                  'Syncing Health Data...',
+                  style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
+                ),
+                SizedBox(height: 8),
+                Text(
+                  'Pulling your step data from Health Connect',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    try {
+      // Trigger the initial sync
+      final chunkBuilder = ref.read(chunkBuilderServiceProvider);
+      final healthDs = ref.read(healthDatasourceProvider);
+      final now = DateTime.now();
+      final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+      await chunkBuilder.fillHistoricalChunks(
+        date: dateStr,
+        healthDatasource: healthDs,
+      );
+    } catch (_) {
+      // Non-fatal — dashboard will retry
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).pop(); // Dismiss loading dialog
+    context.go(AppRoutes.dashboard);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -186,7 +238,7 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
               width: double.infinity,
               child: ElevatedButton(
                 onPressed: _allRequiredGranted
-                    ? () => context.go(AppRoutes.dashboard)
+                    ? () => _syncAndNavigate(context, ref)
                     : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primaryBlue,

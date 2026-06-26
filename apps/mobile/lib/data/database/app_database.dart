@@ -178,6 +178,11 @@ class AppDatabase extends _$AppDatabase {
     return result.read(rawChunks.id.count()) ?? 0;
   }
 
+  /// Clear raw chunks for a specific date (used for re-sync with corrected data).
+  Future<int> clearRawChunksForDate(String date) {
+    return (delete(rawChunks)..where((t) => t.date.equals(date))).go();
+  }
+
   // ── Marked Chunks DAO ──────────────────────────────────────
 
   /// Insert a marked chunk.

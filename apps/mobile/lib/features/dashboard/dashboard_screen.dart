@@ -18,82 +18,113 @@ class DashboardScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHeader(context),
-              const SizedBox(height: 40),
-              stepCountAsync.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, __) => const Center(
-                  child: StepCounterWidget(stepCount: 0, distance: 0, calories: 0),
-                ),
-                data: (steps) {
-                  final distance = steps * 0.00076;
-                  final calories = steps * 0.04;
-                  return Center(
-                    child: StepCounterWidget(
-                      stepCount: steps,
-                      distance: distance,
-                      calories: calories,
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 48),
-              riskSummaryAsync.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, __) => const Center(
-                  child: RiskRingWidget(
-                    greenCount: 0, yellowCount: 0, orangeCount: 0, redCount: 0,
-                  ),
-                ),
-                data: (summary) => Center(
-                  child: RiskRingWidget(
-                    greenCount: summary['green'] ?? 0,
-                    yellowCount: summary['yellow'] ?? 0,
-                    orangeCount: summary['orange'] ?? 0,
-                    redCount: summary['red'] ?? 0,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 48),
-              const Text(
-                'EXPLORE DATA',
-                style: TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12,
-                  letterSpacing: 2,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: _QuickActionCard(
-                      title: 'All Chunks',
-                      subtitle: 'View today\'s chunks',
-                      icon: Icons.grid_view_rounded,
-                      color: AppColors.primaryBlue,
-                      onTap: () => context.push(AppRoutes.chunks),
+        child: RefreshIndicator(
+          color: AppColors.primaryBlue,
+          backgroundColor: AppColors.surface,
+          onRefresh: () async {
+            // Invalidate the sync provider to re-fetch from Health Connect
+            ref.invalidate(healthSyncProvider);
+            ref.invalidate(dailyStepCountProvider);
+            ref.invalidate(dailyRiskSummaryProvider);
+            ref.invalidate(dailyRawChunksProvider);
+            // Wait for the sync to complete
+            await ref.read(healthSyncProvider.future);
+          },
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildHeader(context),
+                const SizedBox(height: 40),
+                stepCountAsync.when(
+                  loading: () => const Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 40),
+                      child: Column(
+                        children: [
+                          CircularProgressIndicator(color: AppColors.primaryBlue),
+                          SizedBox(height: 16),
+                          Text(
+                            'Syncing Health Connect data...',
+                            style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: _QuickActionCard(
-                      title: 'Fraud Log',
-                      subtitle: 'Review flagged entries',
-                      icon: Icons.warning_amber_rounded,
-                      color: AppColors.riskOrange,
-                      onTap: () => context.push(AppRoutes.fraudLog),
+                  error: (err, __) => Center(
+                    child: StepCounterWidget(stepCount: 0, distance: 0, calories: 0),
+                  ),
+                  data: (steps) {
+                    final distance = steps * 0.00076;
+                    final calories = steps * 0.04;
+                    return Center(
+                      child: StepCounterWidget(
+                        stepCount: steps,
+                        distance: distance,
+                        calories: calories,
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 48),
+                riskSummaryAsync.when(
+                  loading: () => const Center(child: CircularProgressIndicator(color: AppColors.primaryBlue)),
+                  error: (_, __) => const Center(
+                    child: RiskRingWidget(
+                      greenCount: 0, yellowCount: 0, orangeCount: 0, redCount: 0,
                     ),
                   ),
-                ],
-              ),
-            ],
+                  data: (summary) => Center(
+                    child: RiskRingWidget(
+                      greenCount: summary['green'] ?? 0,
+                      yellowCount: summary['yellow'] ?? 0,
+                      orangeCount: summary['orange'] ?? 0,
+                      redCount: summary['red'] ?? 0,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 48),
+                const Text(
+                  'EXPLORE DATA',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    letterSpacing: 2,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _QuickActionCard(
+                        title: 'All Chunks',
+                        subtitle: 'View today\'s chunks',
+                        icon: Icons.grid_view_rounded,
+                        color: AppColors.primaryBlue,
+                        onTap: () => context.push(AppRoutes.chunks),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: _QuickActionCard(
+                        title: 'Fraud Log',
+                        subtitle: 'Review flagged entries',
+                        icon: Icons.warning_amber_rounded,
+                        color: AppColors.riskOrange,
+                        onTap: () => context.push(AppRoutes.fraudLog),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

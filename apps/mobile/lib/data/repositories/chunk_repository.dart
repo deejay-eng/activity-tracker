@@ -70,6 +70,11 @@ class ChunkRepository {
     return database.countRawChunksForDate(date);
   }
 
+  /// Clear raw chunks for a specific date (for re-sync).
+  Future<int> clearRawChunksForDate(String date) async {
+    return database.clearRawChunksForDate(date);
+  }
+
   /// Get unsynced raw chunks.
   Future<List<RawChunk>> getUnsyncedRawChunks() async {
     return database.getUnsyncedRawChunks();

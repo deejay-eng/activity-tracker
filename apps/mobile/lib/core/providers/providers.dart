@@ -1,12 +1,15 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/app_constants.dart';
 import '../../data/database/app_database.dart';
+import '../../data/datasources/health_datasource.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../data/repositories/chunk_repository.dart';
 import '../../data/repositories/sync_repository.dart';
+import '../../services/chunk_builder_service.dart';
 import '../../services/dio_client.dart';
 
 // ── SharedPreferences ─────────────────────────────────────────
@@ -96,42 +99,127 @@ final fraudAlertsEnabledProvider = Provider<bool>((ref) {
   return prefs.getBool(AppConstants.keyFraudAlertsEnabled) ?? true;
 });
 
+// ── Health Datasource ────────────────────────────────────────
+final healthDatasourceProvider = Provider<HealthDatasource>((ref) {
+  return HealthDatasource();
+});
+
+// ── Chunk Builder Service ────────────────────────────────────
+final chunkBuilderServiceProvider = Provider<ChunkBuilderService>((ref) {
+  final chunkRepo = ref.watch(chunkRepositoryProvider);
+  final userId = ref.watch(userIdProvider) ?? 'local_user';
+  final service = ChunkBuilderService();
+  service.initialize(
+    chunkRepository: chunkRepo,
+    userId: userId,
+    timezone: DateTime.now().timeZoneName,
+  );
+  return service;
+});
+
 // ── Dashboard State ──────────────────────────────────────────
 final selectedDateProvider = StateProvider<DateTime>((ref) {
   return DateTime.now();
 });
 
-/// Daily step count — computed from chunk repository.
-final dailyStepCountProvider = FutureProvider<int>((ref) async {
-  final repo = ref.watch(chunkRepositoryProvider);
+/// Triggers a Health Connect → local DB sync for a given date.
+/// Returns the total step count after syncing.
+final healthSyncProvider = FutureProvider.autoDispose<int>((ref) async {
+  final healthDs = ref.watch(healthDatasourceProvider);
+  final chunkBuilder = ref.watch(chunkBuilderServiceProvider);
   final date = ref.watch(selectedDateProvider);
   final dateStr = _formatDate(date);
-  final chunks = await repo.getRawChunksByDate(dateStr);
 
-  int totalSteps = 0;
-  for (final chunk in chunks) {
-    final data = chunk['health_data_json'];
-    if (data != null && data is Map) {
-      totalSteps += (data['totalSteps'] as int?) ?? 0;
-    }
+  // Check if Health Connect permissions are available
+  final hasPerms = await healthDs.hasPermissions();
+  if (!hasPerms) {
+    debugPrint('[HealthSync] No health permissions, skipping sync');
+    return 0;
   }
+
+  // Clear stale chunks for this date so we get fresh, accurate data
+  final chunkRepo = ref.watch(chunkRepositoryProvider);
+  await chunkRepo.clearRawChunksForDate(dateStr);
+
+  // Sync historical chunks from Health Connect into local DB
+  await chunkBuilder.fillHistoricalChunks(
+    date: dateStr,
+    healthDatasource: healthDs,
+  );
+
+  // Read total steps using Health Connect's aggregation API for accuracy
+  final totalSteps = await chunkBuilder.getTotalStepsFromHealthConnect(
+    date: date,
+    healthDatasource: healthDs,
+  );
+
+  debugPrint('[HealthSync] Total steps from HC aggregation: $totalSteps');
   return totalSteps;
 });
 
-/// Daily risk summary.
+/// Daily step count — reads from Health Connect directly for accuracy.
+final dailyStepCountProvider = FutureProvider<int>((ref) async {
+  // Wait for the sync to complete first, which also returns step count
+  final syncResult = await ref.watch(healthSyncProvider.future);
+  return syncResult;
+});
+
+/// Daily risk summary — reads from local DB (raw chunks since no server analysis yet).
 final dailyRiskSummaryProvider =
     FutureProvider<Map<String, int>>((ref) async {
   final repo = ref.watch(chunkRepositoryProvider);
   final date = ref.watch(selectedDateProvider);
   final dateStr = _formatDate(date);
-  final chunks = await repo.getMarkedChunksByDate(dateStr);
 
-  final summary = {'green': 0, 'yellow': 0, 'orange': 0, 'red': 0};
-  for (final chunk in chunks) {
-    final label = chunk['risk_label'] as String? ?? 'green';
-    summary[label] = (summary[label] ?? 0) + 1;
+  // Ensure sync has run first
+  await ref.watch(healthSyncProvider.future);
+
+  // First check marked chunks (from backend analysis)
+  final markedChunks = await repo.getMarkedChunksByDate(dateStr);
+  if (markedChunks.isNotEmpty) {
+    final summary = {'green': 0, 'yellow': 0, 'orange': 0, 'red': 0};
+    for (final chunk in markedChunks) {
+      final label = chunk['risk_label'] as String? ?? 'green';
+      summary[label] = (summary[label] ?? 0) + 1;
+    }
+    return summary;
   }
-  return summary;
+
+  // If no marked chunks, show raw chunks as all green (not yet analyzed)
+  final rawChunks = await repo.getRawChunksByDate(dateStr);
+  return {
+    'green': rawChunks.length,
+    'yellow': 0,
+    'orange': 0,
+    'red': 0,
+  };
+});
+
+/// All raw chunks for the selected date (for chunk explorer grid).
+final dailyRawChunksProvider =
+    FutureProvider<List<Map<String, dynamic>>>((ref) async {
+  final repo = ref.watch(chunkRepositoryProvider);
+  final date = ref.watch(selectedDateProvider);
+  final dateStr = _formatDate(date);
+  // Ensure sync has run first
+  await ref.watch(healthSyncProvider.future);
+  return repo.getRawChunksByDate(dateStr);
+});
+
+/// All marked chunks for the selected date (for fraud log).
+final dailyMarkedChunksProvider =
+    FutureProvider<List<Map<String, dynamic>>>((ref) async {
+  final repo = ref.watch(chunkRepositoryProvider);
+  final date = ref.watch(selectedDateProvider);
+  final dateStr = _formatDate(date);
+  return repo.getMarkedChunksByDate(dateStr);
+});
+
+/// Chunk detail by ID.
+final chunkDetailProvider =
+    FutureProvider.family<Map<String, dynamic>?, String>((ref, chunkId) async {
+  final repo = ref.watch(chunkRepositoryProvider);
+  return repo.getChunkDetail(chunkId);
 });
 
 String _formatDate(DateTime date) {
