@@ -1,0 +1,150 @@
+version: '3.8'
+
+services:
+  # ═══════════════════════════════════════════════════════════════
+  # MongoDB - Separate database for fake step detector
+  # ═══════════════════════════════════════════════════════════════
+  mongodb:
+    image: mongo:7.0
+    container_name: fake_step_detector_mongo
+    ports:
+      - "27018:27017"  # Using 27018 to avoid conflict with habit-engage mongo on 27017
+    volumes:
+      - fsd_mongo_data:/data/db
+    environment:
+      MONGO_INITDB_DATABASE: fake_step_detector
+    networks:
+      - fsd_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ═══════════════════════════════════════════════════════════════
+  # Redis - Message broker for Celery + caching
+  # ═══════════════════════════════════════════════════════════════
+  redis:
+    image: redis:7.2-alpine
+    container_name: fake_step_detector_redis
+    ports:
+      - "6380:6379"  # Using 6380 to avoid conflict with habit-engage redis on 6379
+    volumes:
+      - fsd_redis_data:/data
+    networks:
+      - fsd_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ═══════════════════════════════════════════════════════════════
+  # FastAPI Backend Server
+  # ═══════════════════════════════════════════════════════════════
+  api:
+    build:
+      context: ./apps/server
+      dockerfile: Dockerfile
+      network: host
+    container_name: fake_step_detector_api
+    ports:
+      - "8000:8000"
+    environment:
+      - MONGODB_URL=mongodb://mongodb:27017
+      - DATABASE_NAME=fake_step_detector
+      - REDIS_URL=redis://redis:6379
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/1
+      - JWT_SECRET=change-this-in-production-use-a-secure-random-key
+      - PLAY_INTEGRITY_ENABLED=false
+      - APP_ATTEST_ENABLED=false
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - fsd_network
+    restart: unless-stopped
+
+  # ═══════════════════════════════════════════════════════════════
+  # Celery Worker - Async fraud scoring
+  # ═══════════════════════════════════════════════════════════════
+  celery_worker:
+    build:
+      context: ./apps/server
+      dockerfile: Dockerfile
+      network: host
+    container_name: fake_step_detector_celery
+    command: celery -A celery_worker.celery_app worker --loglevel=info --concurrency=4
+    environment:
+      - MONGODB_URL=mongodb://mongodb:27017
+      - DATABASE_NAME=fake_step_detector
+      - REDIS_URL=redis://redis:6379
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/1
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - fsd_network
+    restart: unless-stopped
+
+  # ═══════════════════════════════════════════════════════════════
+  # Celery Beat - Periodic tasks (optional)
+  # ═══════════════════════════════════════════════════════════════
+  celery_beat:
+    build:
+      context: ./apps/server
+      dockerfile: Dockerfile
+      network: host
+    container_name: fake_step_detector_beat
+    command: celery -A celery_worker.celery_app beat --loglevel=info
+    environment:
+      - MONGODB_URL=mongodb://mongodb:27017
+      - DATABASE_NAME=fake_step_detector
+      - REDIS_URL=redis://redis:6379
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/1
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - fsd_network
+    restart: unless-stopped
+
+  # ═══════════════════════════════════════════════════════════════
+  # Mongo Express - Database Admin UI (dev only)
+  # ═══════════════════════════════════════════════════════════════
+  mongo-express:
+    image: mongo-express:1.0
+    container_name: fake_step_detector_mongo_express
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongodb:27017
+      ME_CONFIG_BASICAUTH: "false"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - fsd_network
+    restart: unless-stopped
+    profiles:
+      - dev  # Only starts with --profile dev
+
+volumes:
+  fsd_mongo_data:
+    driver: local
+  fsd_redis_data:
+    driver: local
+
+networks:
+  fsd_network:
+    driver: bridge
+    name: fake_step_detector_network
