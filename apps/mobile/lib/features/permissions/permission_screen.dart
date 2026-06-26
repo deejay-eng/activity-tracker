@@ -28,15 +28,97 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
 
   Future<void> _checkPermissions() async {
     _healthGranted = await _healthDatasource.hasPermissions();
-    _motionGranted = await Permission.sensors.isGranted;
+    _motionGranted = await Permission.activityRecognition.isGranted;
     _locationGranted = await Permission.location.isGranted;
     _notificationGranted = await Permission.notification.isGranted;
     setState(() {});
   }
 
   Future<void> _requestHealthPermission() async {
+    if (!mounted) return;
+
+    final available = await _healthDatasource.isHealthConnectAvailable();
+    if (!available) {
+      final install = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('Install Health Connect',
+              style: TextStyle(color: AppColors.textPrimary)),
+          content: const Text(
+            'Health Connect is required to read step and health data. '
+            'Would you like to install it from the Play Store?',
+            style: TextStyle(color: AppColors.textSecondary),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Install'),
+            ),
+          ],
+        ),
+      );
+      if (install == true) {
+        await _healthDatasource.installHealthConnect();
+      }
+      return;
+    }
+
+    // Health Connect is installed — request permissions
     final granted = await _healthDatasource.requestPermissions();
-    setState(() => _healthGranted = granted);
+
+    if (!granted) {
+      if (!mounted) return;
+      final action = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('Grant Health Connect Permissions',
+              style: TextStyle(color: AppColors.textPrimary)),
+          content: const Text(
+            'The permission request did not complete. Please open the '
+            'Health Connect app, go to "App permissions", find '
+            '"Fake Step Detector", and grant all requested permissions. '
+            'Then tap "Try Again" below.',
+            style: TextStyle(color: AppColors.textSecondary),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('skip'),
+              child: const Text('Skip'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('retry'),
+              child: const Text('Try Again'),
+            ),
+          ],
+        ),
+      );
+      if (action == 'retry') {
+        final nowGranted = await _healthDatasource.hasPermissions();
+        if (mounted) {
+          setState(() => _healthGranted = nowGranted);
+          if (!nowGranted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Permissions still not detected. Make sure you granted '
+                  'all requested permissions in Health Connect for '
+                  'Fake Step Detector.',
+                ),
+              ),
+            );
+          }
+        }
+      }
+      return;
+    }
+
+    if (mounted) setState(() => _healthGranted = true);
   }
 
   Future<void> _requestPermission(Permission permission, Function(bool) updateState) async {
@@ -80,7 +162,7 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
               description: 'Access raw accelerometer and gyroscope',
               icon: Icons.directions_run,
               isGranted: _motionGranted,
-              onTap: () => _requestPermission(Permission.sensors, (g) => _motionGranted = g),
+              onTap: () => _requestPermission(Permission.activityRecognition, (g) => _motionGranted = g),
             ),
             const SizedBox(height: 16),
             _PermissionCard(

@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../core/constants/app_constants.dart';
-import '../data/database/app_database.dart';
 import '../data/repositories/chunk_repository.dart';
 import 'hmac_service.dart';
 
@@ -18,19 +17,16 @@ import 'hmac_service.dart';
 class ChunkBuilderService {
   final _uuid = const Uuid();
   ChunkRepository? _chunkRepository;
-  AppDatabase? _database;
   String _userId = 'unknown';
   String _timezone = 'UTC';
 
   /// Initialize with dependencies.
   void initialize({
     required ChunkRepository chunkRepository,
-    required AppDatabase database,
     required String userId,
     String timezone = 'UTC',
   }) {
     _chunkRepository = chunkRepository;
-    _database = database;
     _userId = userId;
     _timezone = timezone;
   }

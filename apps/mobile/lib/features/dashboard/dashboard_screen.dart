@@ -1,28 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/providers/providers.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_colors.dart';
 import 'widgets/risk_ring_widget.dart';
 import 'widgets/step_counter_widget.dart';
-import 'widgets/stats_card.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // These would normally come from Riverpod providers connected to local DB
-    // For now, using placeholder data to complete the UI structure
-    const int totalSteps = 8432;
-    const double distance = 6.4;
-    const double calories = 340;
-    
-    // Placeholder chunk risk counts
-    const int greenCount = 145;
-    const int yellowCount = 12;
-    const int orangeCount = 3;
-    const int redCount = 0;
+    final stepCountAsync = ref.watch(dailyStepCountProvider);
+    final riskSummaryAsync = ref.watch(dailyRiskSummaryProvider);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -34,29 +25,41 @@ class DashboardScreen extends ConsumerWidget {
             children: [
               _buildHeader(context),
               const SizedBox(height: 40),
-              
-              // Step Counter
-              const Center(
-                child: StepCounterWidget(
-                  stepCount: totalSteps,
-                  distance: distance,
-                  calories: calories,
+              stepCountAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (_, __) => const Center(
+                  child: StepCounterWidget(stepCount: 0, distance: 0, calories: 0),
+                ),
+                data: (steps) {
+                  final distance = steps * 0.00076;
+                  final calories = steps * 0.04;
+                  return Center(
+                    child: StepCounterWidget(
+                      stepCount: steps,
+                      distance: distance,
+                      calories: calories,
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 48),
+              riskSummaryAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (_, __) => const Center(
+                  child: RiskRingWidget(
+                    greenCount: 0, yellowCount: 0, orangeCount: 0, redCount: 0,
+                  ),
+                ),
+                data: (summary) => Center(
+                  child: RiskRingWidget(
+                    greenCount: summary['green'] ?? 0,
+                    yellowCount: summary['yellow'] ?? 0,
+                    orangeCount: summary['orange'] ?? 0,
+                    redCount: summary['red'] ?? 0,
+                  ),
                 ),
               ),
               const SizedBox(height: 48),
-              
-              // Risk Ring
-              const Center(
-                child: RiskRingWidget(
-                  greenCount: greenCount,
-                  yellowCount: yellowCount,
-                  orangeCount: orangeCount,
-                  redCount: redCount,
-                ),
-              ),
-              const SizedBox(height: 48),
-              
-              // Quick Actions
               const Text(
                 'EXPLORE DATA',
                 style: TextStyle(
@@ -72,7 +75,7 @@ class DashboardScreen extends ConsumerWidget {
                   Expanded(
                     child: _QuickActionCard(
                       title: 'All Chunks',
-                      subtitle: '288 daily slots',
+                      subtitle: 'View today\'s chunks',
                       icon: Icons.grid_view_rounded,
                       color: AppColors.primaryBlue,
                       onTap: () => context.push(AppRoutes.chunks),
@@ -82,7 +85,7 @@ class DashboardScreen extends ConsumerWidget {
                   Expanded(
                     child: _QuickActionCard(
                       title: 'Fraud Log',
-                      subtitle: '15 flagged',
+                      subtitle: 'Review flagged entries',
                       icon: Icons.warning_amber_rounded,
                       color: AppColors.riskOrange,
                       onTap: () => context.push(AppRoutes.fraudLog),
@@ -101,39 +104,41 @@ class DashboardScreen extends ConsumerWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Fake Step Detector',
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Fake Step Detector',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(
-                    color: AppColors.success,
-                    shape: BoxShape.circle,
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: AppColors.success,
+                      shape: BoxShape.circle,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                const Text(
-                  'Engine Active • Syncing',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 14,
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Engine Active • Syncing',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 14,
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
         Row(
           children: [

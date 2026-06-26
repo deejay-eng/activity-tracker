@@ -9,6 +9,7 @@ import '../../../core/constants/app_constants.dart';
 class HealthDatasource {
   final Health _health = Health();
   bool _isAuthorized = false;
+  bool _configured = false;
 
   /// Health data types we read.
   static const List<HealthDataType> _readTypes = [
@@ -17,14 +18,37 @@ class HealthDatasource {
     HealthDataType.HEART_RATE,
     HealthDataType.ACTIVE_ENERGY_BURNED,
     HealthDataType.TOTAL_CALORIES_BURNED,
-    HealthDataType.SLEEP_ASLEEP,
-    HealthDataType.SLEEP_IN_BED,
     HealthDataType.FLIGHTS_CLIMBED,
   ];
+
+  /// Check if Health Connect is available on this device.
+  Future<bool> isHealthConnectAvailable() async {
+    try {
+      return await _health.isHealthConnectAvailable();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Open Play Store to install Health Connect.
+  Future<void> installHealthConnect() async {
+    try {
+      await _health.installHealthConnect();
+    } catch (_) {}
+  }
 
   /// Request health permissions.
   Future<bool> requestPermissions() async {
     try {
+      if (!_configured) {
+        await _health.configure();
+        _configured = true;
+      }
+
+      if (!(await isHealthConnectAvailable())) {
+        return false;
+      }
+
       final permissions =
           _readTypes.map((_) => HealthDataAccess.READ).toList();
       _isAuthorized = await _health.requestAuthorization(
@@ -42,6 +66,15 @@ class HealthDatasource {
   Future<bool> hasPermissions() async {
     if (_isAuthorized) return true;
     try {
+      if (!_configured) {
+        await _health.configure();
+        _configured = true;
+      }
+
+      if (!(await isHealthConnectAvailable())) {
+        return false;
+      }
+
       final result = await _health.hasPermissions(_readTypes);
       _isAuthorized = result ?? false;
       return _isAuthorized;
@@ -130,10 +163,7 @@ class HealthDatasource {
         case HealthDataType.FLIGHTS_CLIMBED:
           floorsClimbed = (floorsClimbed ?? 0) + numericValue;
           break;
-        case HealthDataType.SLEEP_ASLEEP:
-        case HealthDataType.SLEEP_IN_BED:
-          sleepDetected = true;
-          break;
+
         default:
           break;
       }
