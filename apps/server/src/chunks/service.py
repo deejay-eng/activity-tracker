@@ -123,6 +123,26 @@ async def insert_marked_chunks_batch(
     return inserted, updated, errors
 
 
+# ── Auto-Analysis ───────────────────────────────────────────────
+
+async def analyze_and_save_marked_chunks(
+    db: AsyncIOMotorDatabase,
+    user_id: str,
+    date: str,
+) -> None:
+    """Fetch raw chunks for user and date, run fraud engine, and upsert marked chunks."""
+    raw_chunks = await get_raw_chunks_by_date(db, user_id, date)
+    if not raw_chunks:
+        logger.info("No raw chunks found to analyze for user=%s date=%s", user_id, date)
+        return
+
+    from src.fraud.engine import compute_composite_score
+    marked_chunks = compute_composite_score(raw_chunks)
+
+    if marked_chunks:
+        await insert_marked_chunks_batch(db, marked_chunks)
+
+
 # ── Queries ─────────────────────────────────────────────────────
 
 async def get_raw_chunks_by_date(

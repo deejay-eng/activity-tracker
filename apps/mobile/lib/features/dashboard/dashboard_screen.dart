@@ -6,6 +6,7 @@ import '../../core/router/app_router.dart';
 import '../../core/theme/app_colors.dart';
 import 'widgets/risk_ring_widget.dart';
 import 'widgets/step_counter_widget.dart';
+import 'widgets/sensor_metrics_grid.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -13,6 +14,8 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final stepCountAsync = ref.watch(dailyStepCountProvider);
+    final distanceAsync = ref.watch(dailyDistanceProvider);
+    final caloriesAsync = ref.watch(dailyTotalCaloriesProvider);
     final riskSummaryAsync = ref.watch(dailyRiskSummaryProvider);
 
     return Scaffold(
@@ -25,6 +28,12 @@ class DashboardScreen extends ConsumerWidget {
             // Invalidate the sync provider to re-fetch from Health Connect
             ref.invalidate(healthSyncProvider);
             ref.invalidate(dailyStepCountProvider);
+            ref.invalidate(dailyDistanceProvider);
+            ref.invalidate(dailyCaloriesProvider);
+            ref.invalidate(dailyTotalCaloriesProvider);
+            ref.invalidate(dailyHeartRateProvider);
+            ref.invalidate(dailyFlightsProvider);
+            ref.invalidate(dailySleepProvider);
             ref.invalidate(dailyRiskSummaryProvider);
             ref.invalidate(dailyRawChunksProvider);
             // Wait for the sync to complete
@@ -61,8 +70,8 @@ class DashboardScreen extends ConsumerWidget {
                     child: StepCounterWidget(stepCount: 0, distance: 0, calories: 0),
                   ),
                   data: (steps) {
-                    final distance = steps * 0.00076;
-                    final calories = steps * 0.04;
+                    final distance = distanceAsync.value ?? 0.0;
+                    final calories = caloriesAsync.value ?? 0.0;
                     return Center(
                       child: StepCounterWidget(
                         stepCount: steps,
@@ -89,6 +98,18 @@ class DashboardScreen extends ConsumerWidget {
                     ),
                   ),
                 ),
+                const SizedBox(height: 48),
+                const Text(
+                  'SENSORS & ACTIVITY PARAMETERS',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    letterSpacing: 2,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const SensorMetricsGrid(),
                 const SizedBox(height: 48),
                 const Text(
                   'EXPLORE DATA',

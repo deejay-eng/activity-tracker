@@ -147,6 +147,14 @@ final healthSyncProvider = FutureProvider.autoDispose<int>((ref) async {
     healthDatasource: healthDs,
   );
 
+  // Upload pending raw chunks to server
+  final syncRepo = ref.read(syncRepositoryProvider);
+  await syncRepo.processSyncQueue();
+
+  // Download analysis results (marked chunks) from server
+  final userId = ref.read(userIdProvider) ?? 'local_user';
+  await syncRepo.fetchAndSaveMarkedChunks(userId, dateStr);
+
   // Read total steps using Health Connect's aggregation API for accuracy
   final totalSteps = await chunkBuilder.getTotalStepsFromHealthConnect(
     date: date,
@@ -162,6 +170,100 @@ final dailyStepCountProvider = FutureProvider<int>((ref) async {
   // Wait for the sync to complete first, which also returns step count
   final syncResult = await ref.watch(healthSyncProvider.future);
   return syncResult;
+});
+
+/// Daily distance in kilometers.
+final dailyDistanceProvider = FutureProvider<double>((ref) async {
+  // Ensure sync has run first
+  await ref.watch(healthSyncProvider.future);
+
+  final healthDs = ref.watch(healthDatasourceProvider);
+  final date = ref.watch(selectedDateProvider);
+  final dayStart = DateTime(date.year, date.month, date.day);
+  final now = DateTime.now();
+  final end = now.isBefore(dayStart.add(const Duration(days: 1)))
+      ? now
+      : dayStart.add(const Duration(days: 1));
+
+  final totalMeters = await healthDs.getTotalDistance(start: dayStart, end: end);
+  return totalMeters / 1000.0; // Convert meters to kilometers
+});
+
+/// Daily active calories in kcal.
+final dailyCaloriesProvider = FutureProvider<double>((ref) async {
+  // Ensure sync has run first
+  await ref.watch(healthSyncProvider.future);
+
+  final healthDs = ref.watch(healthDatasourceProvider);
+  final date = ref.watch(selectedDateProvider);
+  final dayStart = DateTime(date.year, date.month, date.day);
+  final now = DateTime.now();
+  final end = now.isBefore(dayStart.add(const Duration(days: 1)))
+      ? now
+      : dayStart.add(const Duration(days: 1));
+
+  final totalCalories = await healthDs.getTotalActiveCalories(start: dayStart, end: end);
+  return totalCalories;
+});
+
+/// Daily average heart rate.
+final dailyHeartRateProvider = FutureProvider<double>((ref) async {
+  await ref.watch(healthSyncProvider.future);
+
+  final healthDs = ref.watch(healthDatasourceProvider);
+  final date = ref.watch(selectedDateProvider);
+  final dayStart = DateTime(date.year, date.month, date.day);
+  final now = DateTime.now();
+  final end = now.isBefore(dayStart.add(const Duration(days: 1)))
+      ? now
+      : dayStart.add(const Duration(days: 1));
+
+  return healthDs.getAverageHeartRate(start: dayStart, end: end);
+});
+
+/// Daily total flights climbed.
+final dailyFlightsProvider = FutureProvider<int>((ref) async {
+  await ref.watch(healthSyncProvider.future);
+
+  final healthDs = ref.watch(healthDatasourceProvider);
+  final date = ref.watch(selectedDateProvider);
+  final dayStart = DateTime(date.year, date.month, date.day);
+  final now = DateTime.now();
+  final end = now.isBefore(dayStart.add(const Duration(days: 1)))
+      ? now
+      : dayStart.add(const Duration(days: 1));
+
+  return healthDs.getTotalFlightsClimbed(start: dayStart, end: end);
+});
+
+/// Daily total calories burned.
+final dailyTotalCaloriesProvider = FutureProvider<double>((ref) async {
+  await ref.watch(healthSyncProvider.future);
+
+  final healthDs = ref.watch(healthDatasourceProvider);
+  final date = ref.watch(selectedDateProvider);
+  final dayStart = DateTime(date.year, date.month, date.day);
+  final now = DateTime.now();
+  final end = now.isBefore(dayStart.add(const Duration(days: 1)))
+      ? now
+      : dayStart.add(const Duration(days: 1));
+
+  return healthDs.getTotalCaloriesBurned(start: dayStart, end: end);
+});
+
+/// Daily sleep duration in minutes.
+final dailySleepProvider = FutureProvider<int>((ref) async {
+  await ref.watch(healthSyncProvider.future);
+
+  final healthDs = ref.watch(healthDatasourceProvider);
+  final date = ref.watch(selectedDateProvider);
+  final dayStart = DateTime(date.year, date.month, date.day);
+  final now = DateTime.now();
+  final end = now.isBefore(dayStart.add(const Duration(days: 1)))
+      ? now
+      : dayStart.add(const Duration(days: 1));
+
+  return healthDs.getTotalSleepDuration(start: dayStart, end: end);
 });
 
 /// Daily risk summary — reads from local DB (raw chunks since no server analysis yet).

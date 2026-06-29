@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:health/health.dart';
 import 'package:uuid/uuid.dart';
@@ -232,6 +233,24 @@ class ChunkBuilderService {
     );
 
     debugPrint('[ChunkBuilder] Read ${allHealthData.length} raw health data points for $date');
+    double rawTotalDistance = 0;
+    double rawTotalActiveCalories = 0;
+    double rawTotalTotalCalories = 0;
+    for (final point in allHealthData) {
+      double val = 0;
+      if (point.value is NumericHealthValue) {
+        val = (point.value as NumericHealthValue).numericValue.toDouble();
+      }
+      if (point.type == HealthDataType.DISTANCE_DELTA) {
+        rawTotalDistance += val;
+      } else if (point.type == HealthDataType.ACTIVE_ENERGY_BURNED) {
+        rawTotalActiveCalories += val;
+      } else if (point.type == HealthDataType.TOTAL_CALORIES_BURNED) {
+        rawTotalTotalCalories += val;
+      }
+      debugPrint('[ChunkBuilder Debug] Raw Point: type=${point.type.name}, value=$val, unit=${point.unit.name}, range=${point.dateFrom.toLocal()} -> ${point.dateTo.toLocal()}');
+    }
+    debugPrint('[ChunkBuilder Debug] Raw Daily Totals: distance=$rawTotalDistance, activeCalories=$rawTotalActiveCalories, totalCalories=$rawTotalTotalCalories');
 
     // Get existing chunk indices so we don't overwrite
     final existing = await _chunkRepository!.getRawChunksByDate(date);
@@ -268,16 +287,53 @@ class ChunkBuilderService {
       final rawRecords = <Map<String, dynamic>>[];
 
       for (final point in allHealthData) {
-        if (point.dateFrom.isBefore(chunkEnd) && point.dateTo.isAfter(chunkStart)) {
+        if (point.dateFrom.isBefore(chunkEnd) && !point.dateTo.isBefore(chunkStart)) {
           double numericValue = 0;
           final value = point.value;
           if (value is NumericHealthValue) {
             numericValue = value.numericValue.toDouble();
           }
 
+          // Convert unit if necessary
+          if (point.type == HealthDataType.ACTIVE_ENERGY_BURNED ||
+              point.type == HealthDataType.TOTAL_CALORIES_BURNED) {
+            if (point.unit == HealthDataUnit.SMALL_CALORIE && !Platform.isAndroid) {
+              numericValue /= 1000.0; // convert small calories (cal) to kcal
+            } else if (point.unit == HealthDataUnit.JOULE) {
+              numericValue *= 0.000239006; // convert J to kcal
+            }
+          } else if (point.type == HealthDataType.DISTANCE_DELTA) {
+            if (point.unit == HealthDataUnit.MILE) {
+              numericValue *= 1609.34; // convert miles to meters
+            }
+          }
+
+          final isCumulative = point.type == HealthDataType.DISTANCE_DELTA ||
+              point.type == HealthDataType.ACTIVE_ENERGY_BURNED ||
+              point.type == HealthDataType.TOTAL_CALORIES_BURNED ||
+              point.type == HealthDataType.FLIGHTS_CLIMBED;
+
+          double portionValue = numericValue;
+          final totalDurationMs = point.dateTo.difference(point.dateFrom).inMilliseconds;
+          if (isCumulative && totalDurationMs > 0) {
+            final overlapStart = point.dateFrom.isAfter(chunkStart) ? point.dateFrom : chunkStart;
+            final overlapEnd = point.dateTo.isBefore(chunkEnd) ? point.dateTo : chunkEnd;
+            final overlapDurationMs = overlapEnd.difference(overlapStart).inMilliseconds;
+            if (overlapDurationMs > 0) {
+              portionValue = numericValue * (overlapDurationMs / totalDurationMs);
+            } else {
+              portionValue = 0.0;
+            }
+          }
+
+          // Skip if cumulative and has duration but zero overlap with this chunk
+          if (isCumulative && portionValue == 0.0 && totalDurationMs > 0) {
+            continue;
+          }
+
           rawRecords.add({
             'type': point.type.name,
-            'value': numericValue,
+            'value': portionValue,
             'unit': point.unit.name,
             'startTime': point.dateFrom.toIso8601String(),
             'endTime': point.dateTo.toIso8601String(),
@@ -288,16 +344,16 @@ class ChunkBuilderService {
           // Only aggregate non-step types
           switch (point.type) {
             case HealthDataType.DISTANCE_DELTA:
-              totalDistance += numericValue;
+              totalDistance += portionValue;
               break;
             case HealthDataType.HEART_RATE:
-              heartRates.add(numericValue);
+              heartRates.add(numericValue); // Use original heart rate value, not portion
               break;
             case HealthDataType.ACTIVE_ENERGY_BURNED:
-              activeCalories += numericValue;
+              activeCalories += portionValue;
               break;
             case HealthDataType.FLIGHTS_CLIMBED:
-              floorsClimbed = (floorsClimbed ?? 0) + numericValue;
+              floorsClimbed = (floorsClimbed ?? 0) + portionValue;
               break;
             default:
               break;

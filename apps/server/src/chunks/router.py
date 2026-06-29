@@ -29,6 +29,7 @@ from src.chunks.service import (
     get_raw_chunks_by_date,
     insert_marked_chunks_batch,
     insert_raw_chunks_batch,
+    analyze_and_save_marked_chunks,
 )
 from src.database import get_db
 
@@ -68,6 +69,18 @@ async def upload_raw_batch(
     """
     docs = [chunk.model_dump(mode="json") for chunk in body.chunks]
     inserted, updated, errors = await insert_raw_chunks_batch(db, docs)
+    
+    # Run auto-analysis for each unique (user_id, date) pair in the batch
+    user_date_pairs = {(doc["user_id"], doc["date"]) for doc in docs}
+    for u_id, date_str in user_date_pairs:
+        try:
+            await analyze_and_save_marked_chunks(db, u_id, date_str)
+        except Exception as e:
+            logger.error(
+                "Failed to run auto-analysis for user=%s date=%s: %s",
+                u_id, date_str, e,
+            )
+            
     return BatchUploadResponse(inserted=inserted, updated=updated, errors=errors)
 
 

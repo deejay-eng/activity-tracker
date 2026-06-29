@@ -53,6 +53,96 @@ class ChunkRepository {
       syncStatus: const Value('pending'),
       hmacSignature: Value(hmacSignature),
     ));
+
+    // Construct the payload for backend upload in the format it expects
+    final payload = {
+      'user_id': userId,
+      'date': date,
+      'chunk_index': chunkIndex,
+      'start_time': chunkStartTime.toUtc().toIso8601String(),
+      'end_time': chunkEndTime.toUtc().toIso8601String(),
+      'health_data': {
+        'steps': healthData?['totalSteps'] ?? 0,
+        'distance_meters': (healthData?['totalDistanceMeters'] as num?)?.toDouble() ?? 0.0,
+        'calories': (healthData?['activeCalories'] as num?)?.toDouble() ?? 0.0,
+        'floors_climbed': (healthData?['floorsClimbed'] as num?)?.toInt() ?? 0,
+        'active_minutes': (healthData?['activeMinutes'] as num?)?.toDouble() ?? 0.0,
+      },
+      'sensor_data': {
+        'accelerometer': (sensorData?['accelSamples'] as List?)
+                ?.map((s) => {
+                      'timestamp': s['timestamp'] ?? DateTime.now().toIso8601String(),
+                      'x': (s['x'] as num?)?.toDouble() ?? 0.0,
+                      'y': (s['y'] as num?)?.toDouble() ?? 0.0,
+                      'z': (s['z'] as num?)?.toDouble() ?? 0.0,
+                    })
+                .toList() ??
+            [],
+        'gyroscope': (sensorData?['gyroSamples'] as List?)
+                ?.map((s) => {
+                      'timestamp': s['timestamp'] ?? DateTime.now().toIso8601String(),
+                      'x': (s['x'] as num?)?.toDouble() ?? 0.0,
+                      'y': (s['y'] as num?)?.toDouble() ?? 0.0,
+                      'z': (s['z'] as num?)?.toDouble() ?? 0.0,
+                    })
+                .toList() ??
+            [],
+        'sampling_rate_hz': 50.0,
+      },
+      'gps_data': {
+        'points': (gpsData?['points'] as List?)
+                ?.map((p) => {
+                      'latitude': (p['latitude'] as num?)?.toDouble() ?? 0.0,
+                      'longitude': (p['longitude'] as num?)?.toDouble() ?? 0.0,
+                      'altitude': (p['altitude'] as num?)?.toDouble() ?? 0.0,
+                      'accuracy': (p['accuracy'] as num?)?.toDouble() ?? 0.0,
+                      'timestamp': p['timestamp'] ?? DateTime.now().toIso8601String(),
+                    })
+                .toList() ??
+            [],
+        'total_distance_meters': (gpsData?['totalDistanceMeters'] as num?)?.toDouble() ?? 0.0,
+        'average_speed_mps': (gpsData?['averageSpeedMps'] as num?)?.toDouble() ?? 0.0,
+      },
+      'activity_data': {
+        'detected_activity': activityData?.isNotEmpty == true
+            ? activityData!.first['detected_activity'] ?? 'unknown'
+            : 'unknown',
+        'confidence': activityData?.isNotEmpty == true
+            ? (activityData!.first['confidence'] as num?)?.toDouble() ?? 0.0
+            : 0.0,
+        'is_stationary': activityData?.isNotEmpty == true
+            ? activityData!.first['is_stationary'] ?? false
+            : false,
+      },
+      'device_info': {
+        'battery_level': (deviceInfo?['battery_level'] as num?)?.toDouble() ?? 100.0,
+        'is_charging': deviceInfo?['is_charging'] ?? false,
+        'screen_on': deviceInfo?['screen_on'] ?? true,
+        'app_in_foreground': deviceInfo?['app_in_foreground'] ?? true,
+      },
+      'data_sources': {
+        'health_api': dataSources?.contains('health_connect') ?? false,
+        'accelerometer': dataSources?.contains('accelerometer') ?? false,
+        'gyroscope': dataSources?.contains('gyroscope') ?? false,
+        'gps': dataSources?.contains('gps') ?? false,
+        'activity_recognition': dataSources?.contains('activity_recognition') ?? false,
+      },
+      'client_version': '1.0.0',
+    };
+
+    final payloadJson = jsonEncode({
+      'chunks': [payload],
+    });
+
+    await database.addToSyncQueue(SyncQueueCompanion(
+      chunkId: Value(chunkId),
+      chunkType: const Value('raw'),
+      payloadJson: Value(payloadJson),
+      status: const Value('pending'),
+      retryCount: const Value(0),
+      createdAt: Value(DateTime.now()),
+      hmacSignature: Value(hmacSignature),
+    ));
   }
 
   /// Get raw chunks for a specific date.

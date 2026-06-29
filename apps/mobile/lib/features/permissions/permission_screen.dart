@@ -6,6 +6,7 @@ import '../../core/providers/providers.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/datasources/health_datasource.dart';
+import '../../services/background_service.dart';
 
 class PermissionScreen extends ConsumerStatefulWidget {
   const PermissionScreen({super.key});
@@ -176,6 +177,9 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
     } catch (_) {
       // Non-fatal — dashboard will retry
     }
+
+    // Start background service since permissions are now granted
+    await BackgroundServiceManager.start();
 
     if (!mounted) return;
     Navigator.of(context).pop(); // Dismiss loading dialog

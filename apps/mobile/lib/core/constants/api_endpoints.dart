@@ -20,8 +20,8 @@ class ApiEndpoints {
   static const String deviceHeartbeat = '$apiPrefix/devices/heartbeat';
 
   // ── Chunks ──────────────────────────────────────────────────
-  static const String uploadRawChunks = '$apiPrefix/chunks/raw';
-  static const String uploadMarkedChunks = '$apiPrefix/chunks/marked';
+  static const String uploadRawChunks = '$apiPrefix/chunks/raw/batch';
+  static const String uploadMarkedChunks = '$apiPrefix/chunks/marked/batch';
   static const String batchUploadChunks = '$apiPrefix/chunks/batch';
   static const String getChunksByDate = '$apiPrefix/chunks'; // ?date=YYYY-MM-DD
   static const String getChunkById = '$apiPrefix/chunks'; // /{chunkId}

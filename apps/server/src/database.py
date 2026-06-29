@@ -57,20 +57,27 @@ async def connect_to_redis() -> None:
     global _redis
     settings = get_settings()
     logger.info("Connecting to Redis at %s …", settings.REDIS_URL)
-    _redis = Redis.from_url(
-        settings.REDIS_URL,
-        decode_responses=True,
-        max_connections=20,
-    )
-    await _redis.ping()
-    logger.info("Redis connected.")
+    try:
+        _redis = Redis.from_url(
+            settings.REDIS_URL,
+            decode_responses=True,
+            max_connections=20,
+        )
+        await _redis.ping()
+        logger.info("Redis connected.")
+    except Exception as e:
+        logger.warning("Redis connection failed: %s. Caching and Celery tasks will be disabled. Running server in non-Redis mode.", e)
+        _redis = None
 
 
 async def close_redis() -> None:
     """Gracefully close the Redis client."""
     global _redis
     if _redis is not None:
-        await _redis.aclose()
+        try:
+            await _redis.aclose()
+        except Exception:
+            pass
         _redis = None
         logger.info("Redis connection closed.")
 

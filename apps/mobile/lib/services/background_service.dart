@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter_background_service/flutter_background_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/database/app_database.dart';
+import '../data/repositories/chunk_repository.dart';
+import '../data/repositories/sync_repository.dart';
 import '../data/datasources/health_datasource.dart';
 import '../data/datasources/sensor_datasource.dart';
 import '../data/datasources/location_datasource.dart';
 import '../data/datasources/pedometer_datasource.dart';
 import '../data/datasources/activity_datasource.dart';
 import 'chunk_builder_service.dart';
+import 'dio_client.dart';
 
 /// Manages the background service for continuous data collection.
 ///
@@ -16,17 +21,33 @@ import 'chunk_builder_service.dart';
 /// - Samples sensors continuously (50Hz)
 /// - Tracks GPS every 10 seconds
 /// - Builds 5-minute chunks
+@pragma('vm:entry-point')
 class BackgroundServiceManager {
   BackgroundServiceManager._();
 
   /// Initialize the background service.
+  @pragma('vm:entry-point')
   static Future<void> initialize() async {
     final service = FlutterBackgroundService();
+
+    final healthDatasource = HealthDatasource();
+    final locationDatasource = LocationDatasource();
+    
+    bool hasHealth = false;
+    bool hasLocation = false;
+    try {
+      hasHealth = await healthDatasource.hasPermissions();
+      hasLocation = await locationDatasource.hasPermissions();
+    } catch (_) {
+      // Ignore
+    }
+    
+    final shouldAutoStart = hasHealth && hasLocation;
 
     await service.configure(
       androidConfiguration: AndroidConfiguration(
         onStart: _onStart,
-        autoStart: true,
+        autoStart: shouldAutoStart,
         isForegroundMode: true,
         autoStartOnBoot: true,
         foregroundServiceNotificationId: 888,
@@ -35,7 +56,7 @@ class BackgroundServiceManager {
         foregroundServiceTypes: [AndroidForegroundType.health],
       ),
       iosConfiguration: IosConfiguration(
-        autoStart: true,
+        autoStart: shouldAutoStart,
         onForeground: _onStart,
         onBackground: _onIosBackground,
       ),
@@ -54,22 +75,33 @@ class BackgroundServiceManager {
   static Future<void> _onStart(ServiceInstance service) async {
     DartPluginRegistrant.ensureInitialized();
 
+    // Initialize database, repositories, and preferences
+    final database = AppDatabase();
+    final chunkRepository = ChunkRepository(database: database);
+    final sharedPrefs = await SharedPreferences.getInstance();
+    final userId = sharedPrefs.getString('user_id') ?? 'local_user';
+    final dio = DioClient.create(sharedPrefs);
+    final syncRepository = SyncRepository(database: database, dio: dio);
+
     // Initialize data sources
     final healthDatasource = HealthDatasource();
     final sensorDatasource = SensorDatasource();
     final locationDatasource = LocationDatasource();
     final pedometerDatasource = PedometerDatasource();
     final activityDatasource = ActivityDatasource();
+    
     final chunkBuilder = ChunkBuilderService();
+    chunkBuilder.initialize(
+      chunkRepository: chunkRepository,
+      userId: userId,
+      timezone: DateTime.now().timeZoneName,
+    );
 
     // Start continuous sensor collection
     sensorDatasource.startListening();
     pedometerDatasource.startListening();
     locationDatasource.startTracking();
     activityDatasource.startTracking();
-
-    // Track last health fetch
-    DateTime lastHealthFetch = DateTime.now();
 
     // ── 5-Minute Chunk Builder Timer ──────────────────────
     Timer.periodic(const Duration(minutes: 5), (timer) async {
@@ -80,18 +112,14 @@ class BackgroundServiceManager {
         final pedometerData = pedometerDatasource.flushData();
         final activityData = activityDatasource.flushBuffer();
 
-        // Fetch health data if interval has passed
-        Map<String, dynamic>? healthData;
+        // Fetch health data for the matching 5-minute interval
         final now = DateTime.now();
-        if (now.difference(lastHealthFetch).inMinutes >= 15) {
-          final chunkEnd = now;
-          final chunkStart = chunkEnd.subtract(const Duration(minutes: 5));
-          healthData = await healthDatasource.readChunkHealthData(
-            chunkStart: chunkStart,
-            chunkEnd: chunkEnd,
-          );
-          lastHealthFetch = now;
-        }
+        final chunkEnd = now;
+        final chunkStart = chunkEnd.subtract(const Duration(minutes: 5));
+        final healthData = await healthDatasource.readChunkHealthData(
+          chunkStart: chunkStart,
+          chunkEnd: chunkEnd,
+        );
 
         // Build chunk
         await chunkBuilder.buildAndSaveChunk(
@@ -104,6 +132,9 @@ class BackgroundServiceManager {
           gpsData: gpsData,
           activityData: activityData,
         );
+
+        // Process sync queue to upload the chunk immediately!
+        await syncRepository.processSyncQueue();
 
         // Update notification
         if (service is AndroidServiceInstance) {
