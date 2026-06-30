@@ -24,9 +24,9 @@ class UserModel {
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
     return UserModel(
-      id: json['id'] as String,
+      id: json['user_id'] as String? ?? json['id'] as String? ?? '',
       email: json['email'] as String?,
-      deviceId: json['device_id'] as String,
+      deviceId: json['device_id'] as String? ?? '',
       displayName: json['display_name'] as String?,
       accessToken: json['access_token'] as String,
       refreshToken: json['refresh_token'] as String,

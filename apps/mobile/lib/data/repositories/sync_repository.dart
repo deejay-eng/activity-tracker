@@ -60,7 +60,7 @@ class SyncRepository {
         final endpoint = item.chunkType == 'raw'
             ? ApiEndpoints.uploadRawChunks
             : ApiEndpoints.uploadMarkedChunks;
-
+        print("nikhil 222");
         // Upload
         final response = await dio.post(
           endpoint,
@@ -72,6 +72,8 @@ class SyncRepository {
             },
           ),
         );
+
+        print("nikhil 555 ${response.statusCode}");
 
         if (response.statusCode == 200 || response.statusCode == 201) {
           // Mark as synced
@@ -88,15 +90,18 @@ class SyncRepository {
 
           uploaded++;
         } else {
+          print('nikhil Unexpected status: ${response.statusCode}');
           throw DioException(
             requestOptions: response.requestOptions,
             message: 'Unexpected status: ${response.statusCode}',
           );
         }
       } on DioException catch (e) {
+        print('nikhil 3333 ${e}');
         await _handleSyncError(item, e.message ?? 'Network error');
         failed++;
       } catch (e) {
+        print('nikhil 444 ${e}');
         await _handleSyncError(item, e.toString());
         failed++;
       }

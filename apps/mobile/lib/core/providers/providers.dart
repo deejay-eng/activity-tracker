@@ -137,9 +137,9 @@ final healthSyncProvider = FutureProvider.autoDispose<int>((ref) async {
     return 0;
   }
 
-  // Clear stale chunks for this date so we get fresh, accurate data
+  // Sync historical chunks from Health Connect into local DB
+  // (The chunk builder uses upsert logic, so existing sensor data is preserved)
   final chunkRepo = ref.watch(chunkRepositoryProvider);
-  await chunkRepo.clearRawChunksForDate(dateStr);
 
   // Sync historical chunks from Health Connect into local DB
   await chunkBuilder.fillHistoricalChunks(
@@ -147,13 +147,22 @@ final healthSyncProvider = FutureProvider.autoDispose<int>((ref) async {
     healthDatasource: healthDs,
   );
 
-  // Upload pending raw chunks to server
+  // Upload pending raw chunks and download marked chunks in the background.
+  // This prevents the UI from hanging for 10 minutes if the server is unreachable or timing out.
   final syncRepo = ref.read(syncRepositoryProvider);
-  await syncRepo.processSyncQueue();
-
-  // Download analysis results (marked chunks) from server
   final userId = ref.read(userIdProvider) ?? 'local_user';
-  await syncRepo.fetchAndSaveMarkedChunks(userId, dateStr);
+  
+  Future.microtask(() async {
+    try {
+      await syncRepo.processSyncQueue();
+      await syncRepo.fetchAndSaveMarkedChunks(userId, dateStr);
+      
+      // If we got new data from the server, we might want to refresh the UI.
+      // But since we are inside a provider, we can't easily invalidate here without a ref.
+    } catch (e) {
+      debugPrint('[HealthSync] Background sync failed: $e');
+    }
+  });
 
   // Read total steps using Health Connect's aggregation API for accuracy
   final totalSteps = await chunkBuilder.getTotalStepsFromHealthConnect(

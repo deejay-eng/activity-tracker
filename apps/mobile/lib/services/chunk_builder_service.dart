@@ -273,11 +273,8 @@ class ChunkBuilderService {
         const Duration(minutes: AppConstants.chunkDurationMinutes),
       );
 
-      // Use aggregation API for accurate step count per chunk
-      final totalSteps = await healthDatasource.getTotalSteps(
-        start: chunkStart,
-        end: chunkEnd,
-      );
+      // Calculate steps from allHealthData to avoid N+1 API calls and rate limiting
+      int totalSteps = 0;
 
       // Filter raw data for non-step metrics in this chunk window
       double totalDistance = 0;
@@ -297,10 +294,12 @@ class ChunkBuilderService {
           // Convert unit if necessary
           if (point.type == HealthDataType.ACTIVE_ENERGY_BURNED ||
               point.type == HealthDataType.TOTAL_CALORIES_BURNED) {
-            if (point.unit == HealthDataUnit.SMALL_CALORIE && !Platform.isAndroid) {
+            if (point.unit.name == 'CALORIE' || point.unit.name == 'SMALL_CALORIE') {
               numericValue /= 1000.0; // convert small calories (cal) to kcal
-            } else if (point.unit == HealthDataUnit.JOULE) {
+            } else if (point.unit.name == 'JOULE') {
               numericValue *= 0.000239006; // convert J to kcal
+            } else if (point.unit.name == 'KILOJOULE') {
+              numericValue *= 0.239006;
             }
           } else if (point.type == HealthDataType.DISTANCE_DELTA) {
             if (point.unit == HealthDataUnit.MILE) {
@@ -309,6 +308,7 @@ class ChunkBuilderService {
           }
 
           final isCumulative = point.type == HealthDataType.DISTANCE_DELTA ||
+              point.type == HealthDataType.STEPS ||
               point.type == HealthDataType.ACTIVE_ENERGY_BURNED ||
               point.type == HealthDataType.TOTAL_CALORIES_BURNED ||
               point.type == HealthDataType.FLIGHTS_CLIMBED;
@@ -341,8 +341,11 @@ class ChunkBuilderService {
             'sourceDevice': point.sourceDeviceId,
           });
 
-          // Only aggregate non-step types
+          // Aggregate metrics
           switch (point.type) {
+            case HealthDataType.STEPS:
+              totalSteps += portionValue.round();
+              break;
             case HealthDataType.DISTANCE_DELTA:
               totalDistance += portionValue;
               break;

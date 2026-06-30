@@ -3,7 +3,9 @@ class ApiEndpoints {
   ApiEndpoints._();
 
   /// Base URL for the backend API.
-  static const String baseUrl = 'http://localhost:8000';
+  /// Use your PC's local WiFi IP so the phone can reach the server.
+  /// Change this to your production URL when deploying.
+  static const String baseUrl = 'http://172.23.12.103:8000';
 
   /// API version prefix.
   static const String apiPrefix = '/api/v1';

@@ -59,9 +59,9 @@ def _validate_date(date: str) -> str:
 )
 async def upload_raw_batch(
     body: BatchUploadRequest,
-    _user_id: str = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> BatchUploadResponse:
+    print("hello")
     """Ingest one or more raw chunks.
 
     The authenticated user is recorded but the ``user_id`` inside each chunk

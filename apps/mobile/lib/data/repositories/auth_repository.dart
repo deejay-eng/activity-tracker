@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/api_endpoints.dart';
@@ -15,21 +16,24 @@ class AuthRepository {
   const AuthRepository({required this.dio, required this.prefs});
 
   /// Register a new device with the backend.
+  ///
+  /// Calls POST /api/v1/auth/register which returns a user_id and JWT pair.
   Future<UserModel?> registerDevice({
     required String deviceId,
-    required String model,
-    required String osVersion,
     required String platform,
+    required String osVersion,
+    required String appVersion,
+    String deviceModel = '',
   }) async {
     try {
       final response = await dio.post(
-        ApiEndpoints.registerDevice,
+        ApiEndpoints.register,
         data: {
           'device_id': deviceId,
-          'model': model,
-          'os_version': osVersion,
           'platform': platform,
-          'app_version': AppConstants.appVersion,
+          'os_version': osVersion,
+          'app_version': appVersion,
+          'device_model': deviceModel,
         },
       );
 
@@ -39,7 +43,8 @@ class AuthRepository {
         return user;
       }
       return null;
-    } on DioException {
+    } on DioException catch (e) {
+      debugPrint('[AuthRepo] Registration failed: ${e.message}');
       return null;
     }
   }

@@ -17,6 +17,9 @@ class DashboardScreen extends ConsumerWidget {
     final distanceAsync = ref.watch(dailyDistanceProvider);
     final caloriesAsync = ref.watch(dailyTotalCaloriesProvider);
     final riskSummaryAsync = ref.watch(dailyRiskSummaryProvider);
+    final heartRateAsync = ref.watch(dailyHeartRateProvider);
+    final flightsAsync = ref.watch(dailyFlightsProvider);
+    final sleepAsync = ref.watch(dailySleepProvider);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -67,16 +70,25 @@ class DashboardScreen extends ConsumerWidget {
                     ),
                   ),
                   error: (err, __) => Center(
-                    child: StepCounterWidget(stepCount: 0, distance: 0, calories: 0),
+                    child: StepCounterWidget(
+                      stepCount: 0, distance: 0, calories: 0,
+                      heartRate: 0, flights: 0, sleepMinutes: 0,
+                    ),
                   ),
                   data: (steps) {
                     final distance = distanceAsync.value ?? 0.0;
                     final calories = caloriesAsync.value ?? 0.0;
+                    final heartRate = heartRateAsync.value ?? 0.0;
+                    final flights = flightsAsync.value ?? 0;
+                    final sleepMinutes = sleepAsync.value ?? 0;
                     return Center(
                       child: StepCounterWidget(
                         stepCount: steps,
                         distance: distance,
                         calories: calories,
+                        heartRate: heartRate,
+                        flights: flights,
+                        sleepMinutes: sleepMinutes,
                       ),
                     );
                   },

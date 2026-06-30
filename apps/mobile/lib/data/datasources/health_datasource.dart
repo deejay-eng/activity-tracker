@@ -173,11 +173,15 @@ class HealthDatasource {
           if (value is NumericHealthValue) {
             numericValue = value.numericValue.toDouble();
           }
-          if (point.unit == HealthDataUnit.SMALL_CALORIE && !Platform.isAndroid) {
+          
+          if (point.unit.name == 'CALORIE' || point.unit.name == 'SMALL_CALORIE') {
             numericValue /= 1000.0;
-          } else if (point.unit == HealthDataUnit.JOULE) {
+          } else if (point.unit.name == 'JOULE') {
             numericValue *= 0.000239006;
+          } else if (point.unit.name == 'KILOJOULE') {
+            numericValue *= 0.239006;
           }
+          
           totalCalories += numericValue;
         }
       }
@@ -255,10 +259,13 @@ class HealthDatasource {
           numericValue = value.numericValue.toDouble();
         }
         
-        if (point.unit == HealthDataUnit.SMALL_CALORIE && !Platform.isAndroid) {
+        // Small calorie to kilocalorie
+        if (point.unit.name == 'CALORIE' || point.unit.name == 'SMALL_CALORIE') {
           numericValue /= 1000.0;
-        } else if (point.unit == HealthDataUnit.JOULE) {
+        } else if (point.unit.name == 'JOULE') {
           numericValue *= 0.000239006;
+        } else if (point.unit.name == 'KILOJOULE') {
+          numericValue *= 0.239006;
         }
 
         if (point.type == HealthDataType.TOTAL_CALORIES_BURNED) {
@@ -268,10 +275,12 @@ class HealthDatasource {
         }
       }
 
-      if (totalCaloriesRaw == 0) {
-        return activeCaloriesRaw;
+      // Total calories burned includes active calories plus basal metabolic rate (BMR).
+      // Never add them together as that double counts.
+      if (totalCaloriesRaw > 0) {
+        return totalCaloriesRaw;
       }
-      return totalCaloriesRaw + activeCaloriesRaw;
+      return activeCaloriesRaw;
     } catch (e) {
       debugPrint('[HealthDS] Error getting total calories burned: $e');
       return 0.0;

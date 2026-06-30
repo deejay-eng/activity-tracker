@@ -5,12 +5,18 @@ class StepCounterWidget extends StatelessWidget {
   final int stepCount;
   final double distance;
   final double calories;
+  final double heartRate;
+  final int flights;
+  final int sleepMinutes;
 
   const StepCounterWidget({
     super.key,
     required this.stepCount,
     required this.distance,
     required this.calories,
+    required this.heartRate,
+    required this.flights,
+    required this.sleepMinutes,
   });
 
   @override
@@ -39,13 +45,17 @@ class StepCounterWidget extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        const SizedBox(height: 24),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 24,
+          runSpacing: 16,
           children: [
             _buildSubStat(Icons.location_on, '${distance.toStringAsFixed(1)} km'),
-            const SizedBox(width: 24),
             _buildSubStat(Icons.local_fire_department, '${calories.toStringAsFixed(0)} kcal'),
+            _buildSubStat(Icons.favorite, '${heartRate.toStringAsFixed(0)} bpm'),
+            _buildSubStat(Icons.stairs, '$flights fl'),
+            _buildSubStat(Icons.bedtime, '${sleepMinutes ~/ 60}h ${sleepMinutes % 60}m'),
           ],
         ),
       ],

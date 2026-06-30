@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math';
 import 'package:sensors_plus/sensors_plus.dart';
 
+import '../../utils/sensor_aggregator.dart';
+
 /// Wrapper around sensors_plus for reading accelerometer, gyroscope, and magnetometer.
 ///
 /// Samples at 50Hz (accelerometer, gyroscope, magnetometer) and 1Hz (barometer).
@@ -100,12 +102,29 @@ class SensorDatasource {
   ///
   /// This drains the buffers and returns the collected sensor data.
   Map<String, dynamic> flushBuffers() {
+    final accelSamples = List<Map<String, dynamic>>.from(_accelBuffer);
+    final gyroSamples = List<Map<String, dynamic>>.from(_gyroBuffer);
+    final magSamples = List<Map<String, dynamic>>.from(_magBuffer);
+    final pressureSamples = List<Map<String, dynamic>>.from(_pressureBuffer);
+
     final data = {
-      'accelSamples': List<Map<String, dynamic>>.from(_accelBuffer),
-      'gyroSamples': List<Map<String, dynamic>>.from(_gyroBuffer),
-      'magSamples': List<Map<String, dynamic>>.from(_magBuffer),
-      'pressureSamples': List<Map<String, dynamic>>.from(_pressureBuffer),
+      'accelSamples': accelSamples,
+      'gyroSamples': gyroSamples,
+      'magSamples': magSamples,
+      'pressureSamples': pressureSamples,
       'gravityVector': [_gravityX, _gravityY, _gravityZ],
+      
+      // Compute and include aggregated stats
+      'accel_stats': SensorAggregator.computeStats(accelSamples),
+      'gyro_stats': SensorAggregator.computeStats(gyroSamples),
+      'mag_stats': SensorAggregator.computeStats(magSamples),
+      'baro_stats': SensorAggregator.compute1DStats(pressureSamples, 'pressure'),
+      
+      // Compute and include windowed timeseries
+      'accel_timeseries': SensorAggregator.computeWindowedTimeseries(accelSamples),
+      'gyro_timeseries': SensorAggregator.computeWindowedTimeseries(gyroSamples),
+      'mag_timeseries': SensorAggregator.computeWindowedTimeseries(magSamples),
+      'baro_timeseries': SensorAggregator.compute1DWindowedTimeseries(pressureSamples, 'pressure'),
     };
 
     // Clear buffers

@@ -1,7 +1,12 @@
+import 'dart:io';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/constants/app_constants.dart';
 import '../../core/providers/providers.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_colors.dart';
@@ -148,12 +153,12 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
                 CircularProgressIndicator(color: AppColors.primaryBlue),
                 SizedBox(height: 20),
                 Text(
-                  'Syncing Health Data...',
+                  'Registering & Syncing...',
                   style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
                 ),
                 SizedBox(height: 8),
                 Text(
-                  'Pulling your step data from Health Connect',
+                  'Setting up your device and pulling data',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                 ),
               ],
@@ -164,6 +169,43 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
     );
 
     try {
+      // Auto-register device
+      final authRepo = ref.read(authRepositoryProvider);
+      
+      if (!authRepo.isAuthenticated) {
+        final deviceInfo = DeviceInfoPlugin();
+        String osVersion = '';
+        String model = '';
+        String platformStr = Platform.isAndroid ? 'android' : 'ios';
+        
+        if (Platform.isAndroid) {
+          final androidInfo = await deviceInfo.androidInfo;
+          osVersion = androidInfo.version.release;
+          model = androidInfo.model;
+        } else if (Platform.isIOS) {
+          final iosInfo = await deviceInfo.iosInfo;
+          osVersion = iosInfo.systemVersion;
+          model = iosInfo.utsname.machine;
+        }
+
+        String deviceId = authRepo.deviceId ?? const Uuid().v4();
+        await authRepo.storeDeviceId(deviceId);
+
+        final user = await authRepo.registerDevice(
+          deviceId: deviceId,
+          platform: platformStr,
+          osVersion: osVersion,
+          appVersion: AppConstants.appVersion,
+          deviceModel: model,
+        );
+        
+        if (user != null) {
+          debugPrint('[PermissionScreen] Auto-registration successful: ${user.id}');
+        } else {
+          debugPrint('[PermissionScreen] Auto-registration failed, will retry later.');
+        }
+      }
+
       // Trigger the initial sync
       final chunkBuilder = ref.read(chunkBuilderServiceProvider);
       final healthDs = ref.read(healthDatasourceProvider);

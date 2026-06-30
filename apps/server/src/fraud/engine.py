@@ -187,10 +187,15 @@ def tier2_machine_regularity(chunks: list[dict[str, Any]]) -> TierResult:
         details["diff_std"] = round(float(np.std(diffs)), 4)
 
     # Check: sensor magnitude standard deviation ≈ 0 across all chunks
+    # Supports both old (magnitude_std) and new (accel_stats.mag_std) formats
     mag_stds = []
     for c in chunks:
         sd = c.get("sensor_data", {})
-        if sd.get("magnitude_std") is not None:
+        # Prefer aggregated accel_stats.mag_std, fall back to top-level magnitude_std
+        accel_stats = sd.get("accel_stats")
+        if accel_stats and accel_stats.get("mag_std") is not None:
+            mag_stds.append(accel_stats["mag_std"])
+        elif sd.get("magnitude_std") is not None:
             mag_stds.append(sd["magnitude_std"])
 
     if len(mag_stds) >= 3:
@@ -200,6 +205,34 @@ def tier2_machine_regularity(chunks: list[dict[str, Any]]) -> TierResult:
             flags.append("MACH_IDENTICAL_MAGNITUDE")
             scores.append(0.65)
             details["magnitude_cv"] = round(mag_cv, 6)
+
+    # Check: suspiciously constant magnitude via accel_stats (std < 0.01)
+    for c in chunks:
+        sd = c.get("sensor_data", {})
+        accel_stats = sd.get("accel_stats")
+        if accel_stats and accel_stats.get("mag_std") is not None:
+            if accel_stats["mag_std"] < 0.01:
+                if "MACH_IDENTICAL_MAGNITUDE" not in flags:
+                    flags.append("MACH_IDENTICAL_MAGNITUDE")
+                scores.append(0.70)
+                details["accel_stats_mag_std"] = accel_stats["mag_std"]
+                break  # one chunk is enough to flag
+
+    # Check: very low variance across timeseries windows
+    for c in chunks:
+        sd = c.get("sensor_data", {})
+        ts = sd.get("accel_timeseries")
+        if ts and len(ts) >= 10:
+            ts_mags = [p.get("mag_mean", 0.0) for p in ts if p.get("mag_mean") is not None]
+            if len(ts_mags) >= 10:
+                ts_arr = np.array(ts_mags, dtype=np.float64)
+                ts_cv = float(np.std(ts_arr) / (np.mean(ts_arr) + 1e-12))
+                if ts_cv < CV_REGULARITY_THRESHOLD:
+                    if "MACH_REPEATING_PATTERN" not in flags:
+                        flags.append("MACH_REPEATING_PATTERN")
+                    scores.append(0.65)
+                    details["timeseries_cv"] = round(ts_cv, 6)
+                    break  # one chunk is enough to flag
 
     avg_score = float(np.mean(scores)) if scores else 0.0
     return min(avg_score, 1.0), list(set(flags)), details
@@ -332,8 +365,12 @@ def tier4_cross_modal(chunks: list[dict[str, Any]]) -> TierResult:
             chunk_score = max(chunk_score, 0.65)
 
         # Steps but no accelerometer data source
+        # Supports both raw (accelerometer array) and aggregated (accel_stats) formats
         if steps > 100 and not sources.get("accelerometer", True):
-            has_accel = len(sensor.get("accelerometer", [])) > 0
+            has_accel = (
+                len(sensor.get("accelerometer", [])) > 0
+                or bool(sensor.get("accel_stats"))
+            )
             if not has_accel:
                 flags.append("CROSS_NO_ACCELEROMETER")
                 chunk_score = max(chunk_score, 0.5)
@@ -363,6 +400,11 @@ def tier4_cross_modal(chunks: list[dict[str, Any]]) -> TierResult:
 def tier5_spectral_analysis(chunks: list[dict[str, Any]]) -> TierResult:
     """Run FFT-based spectral analysis on accelerometer data.
 
+    Supports three data sources in priority order:
+    1. Client-provided ``accel_spectral`` (pre-computed features)
+    2. Aggregated ``accel_timeseries`` (1-sec windowed magnitudes)
+    3. Raw ``accelerometer`` samples (original format)
+
     Flags
     -----
     * SPECTRAL_WASHING_MACHINE – 0.8-3 Hz concentrated peak
@@ -376,9 +418,79 @@ def tier5_spectral_analysis(chunks: list[dict[str, Any]]) -> TierResult:
 
     for chunk in chunks:
         sensor = chunk.get("sensor_data", {})
+        accel_spectral = sensor.get("accel_spectral")
+        accel_timeseries = sensor.get("accel_timeseries")
         accel_samples = sensor.get("accelerometer", [])
         sampling_rate = sensor.get("sampling_rate_hz", 0.0)
 
+        # ── Path 1: client-provided spectral features ──────────
+        if accel_spectral:
+            chunk_score = 0.0
+            band_powers = accel_spectral.get("band_powers", {})
+            mechanical_power = band_powers.get("mechanical", 0.0)
+            walking_power = band_powers.get("walking", 0.0)
+            spectral_entropy = accel_spectral.get("spectral_entropy", 1.0)
+            dominant_freq = accel_spectral.get("dominant_freq_hz", 0.0)
+
+            # Washing machine: dominant freq 0.8-3 Hz, low entropy
+            if 0.8 <= dominant_freq <= 3.0 and spectral_entropy < 0.35:
+                flags.append("SPECTRAL_WASHING_MACHINE")
+                chunk_score = max(chunk_score, 0.85)
+
+            # Fan motor: dominant freq 15-60 Hz, low entropy
+            if 15.0 <= dominant_freq <= 60.0 and spectral_entropy < 0.35:
+                flags.append("SPECTRAL_FAN_MOTOR")
+                chunk_score = max(chunk_score, 0.8)
+
+            # Hand shaking: 3-8 Hz broadband
+            if 3.0 <= dominant_freq <= 8.0 and mechanical_power > 0.5:
+                flags.append("SPECTRAL_HAND_SHAKING")
+                chunk_score = max(chunk_score, 0.7)
+
+            # Vehicle vibration: high mechanical, high entropy (broadband)
+            if mechanical_power > 0.6 and spectral_entropy > 0.7:
+                flags.append("SPECTRAL_VEHICLE_VIBRATION")
+                chunk_score = max(chunk_score, 0.6)
+
+            scores.append(chunk_score)
+            details["chunk_spectral"] = {
+                "source": "client_accel_spectral",
+                "dominant_freq_hz": dominant_freq,
+                "spectral_entropy": spectral_entropy,
+                "band_powers": band_powers,
+            }
+            continue
+
+        # ── Path 2: compute FFT from timeseries magnitudes ─────
+        if accel_timeseries and len(accel_timeseries) >= 16:
+            # Timeseries is 1-sec windowed → effective sampling rate = 1 Hz
+            mags = np.array(
+                [p.get("mag_mean", 0.0) for p in accel_timeseries],
+                dtype=np.float64,
+            )
+            ts_sampling_rate = 1.0  # 1-second windows
+
+            result = run_spectral_analysis(mags, ts_sampling_rate)
+            flags.extend(result.flags)
+
+            chunk_score = 0.0
+            if result.washing_machine:
+                chunk_score = max(chunk_score, 0.85)
+            if result.fan_motor:
+                chunk_score = max(chunk_score, 0.8)
+            if result.hand_shaking:
+                chunk_score = max(chunk_score, 0.7)
+            if result.vehicle_vibration:
+                chunk_score = max(chunk_score, 0.6)
+
+            scores.append(chunk_score)
+            details["chunk_spectral"] = {
+                "source": "accel_timeseries",
+                **result.details,
+            }
+            continue
+
+        # ── Path 3: original raw accelerometer samples ─────────
         if len(accel_samples) < 16 or sampling_rate <= 0:
             scores.append(0.0)
             continue
@@ -404,7 +516,7 @@ def tier5_spectral_analysis(chunks: list[dict[str, Any]]) -> TierResult:
             chunk_score = max(chunk_score, 0.6)
 
         scores.append(chunk_score)
-        details[f"chunk_spectral"] = result.details
+        details["chunk_spectral"] = result.details
 
     avg_score = float(np.mean(scores)) if scores else 0.0
     return min(avg_score, 1.0), list(set(flags)), details

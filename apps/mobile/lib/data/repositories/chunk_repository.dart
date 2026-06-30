@@ -69,25 +69,20 @@ class ChunkRepository {
         'active_minutes': (healthData?['activeMinutes'] as num?)?.toDouble() ?? 0.0,
       },
       'sensor_data': {
-        'accelerometer': (sensorData?['accelSamples'] as List?)
-                ?.map((s) => {
-                      'timestamp': s['timestamp'] ?? DateTime.now().toIso8601String(),
-                      'x': (s['x'] as num?)?.toDouble() ?? 0.0,
-                      'y': (s['y'] as num?)?.toDouble() ?? 0.0,
-                      'z': (s['z'] as num?)?.toDouble() ?? 0.0,
-                    })
-                .toList() ??
-            [],
-        'gyroscope': (sensorData?['gyroSamples'] as List?)
-                ?.map((s) => {
-                      'timestamp': s['timestamp'] ?? DateTime.now().toIso8601String(),
-                      'x': (s['x'] as num?)?.toDouble() ?? 0.0,
-                      'y': (s['y'] as num?)?.toDouble() ?? 0.0,
-                      'z': (s['z'] as num?)?.toDouble() ?? 0.0,
-                    })
-                .toList() ??
-            [],
         'sampling_rate_hz': 50.0,
+        'summary_rate_hz': 1.0,
+        
+        // Aggregated statistical summaries
+        if (sensorData?['accel_stats'] != null) 'accel_stats': sensorData?['accel_stats'],
+        if (sensorData?['gyro_stats'] != null) 'gyro_stats': sensorData?['gyro_stats'],
+        if (sensorData?['mag_stats'] != null) 'mag_stats': sensorData?['mag_stats'],
+        if (sensorData?['baro_stats'] != null) 'baro_stats': sensorData?['baro_stats'],
+
+        // 1-second windowed timeseries
+        if (sensorData?['accel_timeseries'] != null) 'accel_timeseries': sensorData?['accel_timeseries'],
+        if (sensorData?['gyro_timeseries'] != null) 'gyro_timeseries': sensorData?['gyro_timeseries'],
+        if (sensorData?['mag_timeseries'] != null) 'mag_timeseries': sensorData?['mag_timeseries'],
+        if (sensorData?['baro_timeseries'] != null) 'baro_timeseries': sensorData?['baro_timeseries'],
       },
       'gps_data': {
         'points': (gpsData?['points'] as List?)
@@ -101,7 +96,7 @@ class ChunkRepository {
                 .toList() ??
             [],
         'total_distance_meters': (gpsData?['totalDistanceMeters'] as num?)?.toDouble() ?? 0.0,
-        'average_speed_mps': (gpsData?['averageSpeedMps'] as num?)?.toDouble() ?? 0.0,
+        'average_speed_mps': (gpsData?['avgSpeed'] as num?)?.toDouble() ?? 0.0,
       },
       'activity_data': {
         'detected_activity': activityData?.isNotEmpty == true
